@@ -2,7 +2,7 @@
 
 'use strict';
 
-w.chrome = ( ( typeof browser != 'undefined' ) && browser.runtime ) ? browser : chrome;
+w.chrome = ( ( typeof chrome != 'undefined' ) && chrome.runtime ) ? chrome : browser;
 
 var SCRIPT_NAME = 'twMediaDownloader',
     DEBUG = false,
@@ -59,6 +59,7 @@ async function get_tab_infos() {
             ? result[ TAB_INFOS_STORAGE_KEY ]
             : {};
         CONTENT_TAB_INFOS = map;
+        w.CONTENT_TAB_INFOS = map;
         return map;
     }
     catch ( error ) {
@@ -73,6 +74,7 @@ async function set_tab_info( tab_id, info ) {
     const map = await get_tab_infos();
     map[ tab_id ] = Object.assign( {}, info || {}, { tab_id : tab_id } );
     CONTENT_TAB_INFOS = map;
+    w.CONTENT_TAB_INFOS = map;
     const session_storage = get_session_storage();
     if ( session_storage ) {
         try {
@@ -91,6 +93,7 @@ async function delete_tab_info( tab_id ) {
     if ( Object.prototype.hasOwnProperty.call( map, tab_id ) ) {
         delete map[ tab_id ];
         CONTENT_TAB_INFOS = map;
+        w.CONTENT_TAB_INFOS = map;
         const session_storage = get_session_storage();
         if ( session_storage ) {
             try {

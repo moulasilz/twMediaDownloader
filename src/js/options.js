@@ -2,7 +2,7 @@
 
 'use strict';
 
-w.chrome = ( ( typeof browser != 'undefined' ) && browser.runtime ) ? browser : chrome;
+w.chrome = ( ( typeof chrome != 'undefined' ) && chrome.runtime ) ? chrome : browser;
 
 
 var DEBUG = false,

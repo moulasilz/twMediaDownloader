@@ -2,7 +2,7 @@
 
 'use strict';
 
-w.chrome = ( ( typeof browser != 'undefined' ) && browser.runtime ) ? browser : chrome;
+w.chrome = ( ( typeof chrome != 'undefined' ) && chrome.runtime ) ? chrome : browser;
 
 if ( chrome.runtime.lastError ) {
     console.log( '* chrome.runtime.lastError.message:', chrome.runtime.lastError.message );

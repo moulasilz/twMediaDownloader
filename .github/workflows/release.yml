@@ -1,0 +1,91 @@
+name: Release Chromium & Firefox Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build Chromium & Firefox release archives
+        run: node scripts/build-release.js
+
+      - name: Verify manifest version matches tag
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(node -e "console.log(require('./src/manifest-chrome.json').version)")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" != "v${VERSION}" ]]; then
+            echo "::error::Tag ${{ github.ref_name }} does not match manifest version v${VERSION}"
+            exit 1
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="${{ github.ref_name }}"
+          if [[ "${{ github.ref_type }}" != "tag" ]]; then
+            TAG="v${VERSION}"
+          fi
+
+          cat > release-notes.md <<EOF
+          ## twMediaDownloader ${TAG} (Chromium MV3 & Firefox MV2)
+
+          ### Assets
+          - **\`twMediaDownloader-v${VERSION}-chromium.zip\`** — Chromium / Google Chrome / Microsoft Edge / Brave (Manifest V3)
+          - **\`twMediaDownloader-v${VERSION}-firefox.xpi\`** — Firefox add-on package (Manifest V2, unsigned)
+          - **\`twMediaDownloader-v${VERSION}-firefox.zip\`** — Firefox source archive for \`about:debugging\` or AMO submission
+          - **\`SHA256SUMS.txt\`** — SHA-256 checksums for all release archives
+
+          ### Installation
+          #### Chromium (Chrome / Edge / Brave)
+          1. Download and extract \`twMediaDownloader-v${VERSION}-chromium.zip\` into a local folder.
+          2. Open \`chrome://extensions\` (or \`edge://extensions\`) and enable **Developer mode**.
+          3. Click **Load unpacked** and select the extracted folder (containing \`manifest.json\`).
+
+          #### Firefox
+          - **Standard Firefox (Temporary Add-on):**
+            1. Open \`about:debugging#/runtime/this-firefox\`.
+            2. Click **Load Temporary Add-on...** and select \`twMediaDownloader-v${VERSION}-firefox.xpi\` (or extract \`twMediaDownloader-v${VERSION}-firefox.zip\` and pick \`manifest.json\`).
+          - **Firefox Developer Edition / Nightly / ESR (Persistent Unsigned Install):**
+            1. Open \`about:config\` and set \`xpinstall.signatures.required\` to \`false\`.
+            2. Drag and drop \`twMediaDownloader-v${VERSION}-firefox.xpi\` into Firefox (standard Firefox release builds enforce Mozilla AMO signing for permanent installation).
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "archives/twMediaDownloader-v${VERSION}-chromium.zip" \
+              "archives/twMediaDownloader-v${VERSION}-firefox.xpi" \
+              "archives/twMediaDownloader-v${VERSION}-firefox.zip" \
+              "archives/SHA256SUMS.txt" \
+              --clobber
+            gh release edit "$TAG" \
+              --title "twMediaDownloader ${TAG} (Chromium & Firefox)" \
+              --notes-file release-notes.md
+          else
+            gh release create "$TAG" \
+              "archives/twMediaDownloader-v${VERSION}-chromium.zip" \
+              "archives/twMediaDownloader-v${VERSION}-firefox.xpi" \
+              "archives/twMediaDownloader-v${VERSION}-firefox.zip" \
+              "archives/SHA256SUMS.txt" \
+              --title "twMediaDownloader ${TAG} (Chromium & Firefox)" \
+              --notes-file release-notes.md
+          fi
