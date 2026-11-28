@@ -50,16 +50,17 @@ jobs:
           ## twMediaDownloader ${TAG} (Chromium MV3 & Firefox MV2)
 
           ### Assets
-          - **\`twMediaDownloader-v${VERSION}-chromium.zip\`** — Chromium / Google Chrome / Microsoft Edge / Brave (Manifest V3)
+          - **\`twMediaDownloader-v${VERSION}-chromium.zip\`** — Chromium / Google Chrome / Microsoft Edge / Brave / Opera / Opera GX (Manifest V3)
           - **\`twMediaDownloader-v${VERSION}-firefox.xpi\`** — Firefox add-on package (Manifest V2, unsigned)
           - **\`twMediaDownloader-v${VERSION}-firefox.zip\`** — Firefox source archive for \`about:debugging\` or AMO submission
           - **\`SHA256SUMS.txt\`** — SHA-256 checksums for all release archives
 
           ### Installation
-          #### Chromium (Chrome / Edge / Brave)
+          #### Chromium (Chrome / Edge / Brave / Opera / Opera GX — Desktop)
           1. Download and extract \`twMediaDownloader-v${VERSION}-chromium.zip\` into a local folder.
-          2. Open \`chrome://extensions\` (or \`edge://extensions\`) and enable **Developer mode**.
+          2. Open \`chrome://extensions\`, \`edge://extensions\`, or \`opera://extensions\` and enable **Developer mode**.
           3. Click **Load unpacked** and select the extracted folder (containing \`manifest.json\`).
+          4. *(Opera / Opera GX note)* Desktop versions only; if built-in Tracker/Ad Blocker blocks fallback requests on \`x.com\`, disable tracker blocking for \`x.com\`.
 
           #### Firefox
           - **Standard Firefox (Temporary Add-on):**
