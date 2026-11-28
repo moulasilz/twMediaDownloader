@@ -130,7 +130,7 @@ var SCRIPT_NAME = 'twMediaDownloader',
     DEBUG = false;
 
 [ 'jQuery', 'JSZip', 'Decimal' ].map( ( library_name ) => {
-    if ( typeof window[ library_name ] ) {
+    if ( typeof window[ library_name ] !== 'undefined' ) {
         return;
     }
     
@@ -208,7 +208,7 @@ var LANGUAGE = ( () => {
     IS_FIREFOX = ( 0 <= USERAGENT.indexOf( 'firefox' ) ),
     IS_MAC = ( 0 <= PLATFORM.indexOf( 'mac' ) ),
     
-    DOMAIN_PREFIX = location.hostname.match( /^(.+\.)?twitter\.com$/ )[ 1 ] || '',
+    DOMAIN_PREFIX = ( location.hostname.match( /^(.+\.)?(?:x|twitter)\.com$/ ) || [] )[ 1 ] || '',
     
     //LOADING_IMAGE_URL = 'https://abs.twimg.com/a/1460504487/img/t1/spinner-rosetta-gray-32x32.gif',
     LOADING_IMAGE_URL = $( 'link[rel="shortcut icon"]' ).attr( 'href' ) || new URL( '/favicon.ico', d.baseURI ).href,
@@ -497,12 +497,12 @@ function normalize_image_url( source_url ) {
         return source_url;
     }
     
-    return reg_result[ 1 ] + '?format=' + reg_result[ 2 ] + ( ( reg_result[ 3 ] ) ? '&name=' + reg_result[ 4 ] : '' );
+    return reg_result[ 1 ] + '?format=' + reg_result[ 2 ] + ( ( reg_result[ 3 ] ) ? '&name=' + reg_result[ 3 ] : '' );
 } // end of normalize_image_url()
 
 
 function change_image_url( source_url, required_name ) {
-    if ( /^https?:\/\/ton\.twitter\.com\//.test( source_url ) ) {
+    if ( /^https?:\/\/ton\.(?:x|twitter)\.com\//.test( source_url ) ) {
         // DM の画像は変換しない
         return source_url;
     }

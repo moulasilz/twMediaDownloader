@@ -16,23 +16,24 @@
         "storage"
     ]
 ,   "host_permissions" : [
-        "*://*.x.com/*", "*://pbs.twimg.com/*", "*://video.twimg.com/*", "*://*.cdn.vine.co/*"
+        "*://*.x.com/*", "*://pbs.twimg.com/*", "*://video.twimg.com/*", "*://cdn.syndication.twimg.com/*"
     ]
 ,   "content_scripts" : [
         {
-            "matches" : [ "*://x.com/*", "*://tweetdeck.x.com/*", "*://api.x.com/*", "*://pbs.twimg.com/media/*", "*://mobile.x.com/*" ]
-        ,   "js" : [ "js/browser_info.js", "js/jquery.min.js", "js/twitter-oauth/sha1.js", "js/twitter-oauth/oauth.js", "js/twitter-oauth/twitter-api.js", "js/session.js" ]
+            "matches" : [ "*://x.com/*", "*://mobile.x.com/*", "*://pro.x.com/*" ]
+        ,   "js" : [ "js/graphql_interceptor.js" ]
         ,   "run_at" : "document_start"
+        ,   "world" : "MAIN"
         ,   "all_frames" : false
         }
     ,   {
-            "matches" : [ "*://x.com/*", "*://tweetdeck.x.com/*", "*://pbs.twimg.com/media/*", "*://mobile.x.com/*" ]
-        ,   "js" : [ "js/decimal.min.js", "js/jszip.min.js", "js/init.js", "js/timeline.js" ]
+            "matches" : [ "*://x.com/*", "*://tweetdeck.x.com/*", "*://pbs.twimg.com/media/*", "*://mobile.x.com/*", "*://pro.x.com/*" ]
+        ,   "js" : [ "js/browser_info.js", "js/jquery.min.js", "js/decimal.min.js", "js/jszip.min.js", "js/init.js", "js/timeline.js" ]
         ,   "run_at" : "document_start"
         ,   "all_frames" : true
         }
     ,   {
-            "matches" : [ "*://x.com/*", "*://mobile.x.com/*" ]
+            "matches" : [ "*://x.com/*", "*://mobile.x.com/*", "*://pro.x.com/*" ]
         ,   "js" : [ "js/main_react.user.js" ]
         ,   "run_at" : "document_end"
         ,   "all_frames" : true

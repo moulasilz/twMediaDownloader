@@ -1,5 +1,6 @@
 debug/*
 archives/*
+bin/
 
 #===============================================================================
 # $ gibo dump Windows Linux macOS Node >> .gitignore

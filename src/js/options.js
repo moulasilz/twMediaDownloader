@@ -7,12 +7,14 @@ w.chrome = ( ( typeof browser != 'undefined' ) && browser.runtime ) ? browser : 
 
 var DEBUG = false,
     USER_AGENT = w.navigator.userAgent.toLowerCase(),
-    IS_EDGE = ( 0 <= USER_AGENT.indexOf( 'edge' ) ),
+    IS_EDGE = ( 0 <= USER_AGENT.indexOf( 'edg' ) ),
     IS_FIREFOX = ( 0 <= USER_AGENT.indexOf( 'firefox' ) ),
-    //IS_VIVALDI = ( 0 <= USER_AGENT.indexOf( 'vivaldi' ) ), // TODO: userAgentに'vivaldi'の文字が含まれなくなっている
+    MANIFEST_VERSION = chrome.runtime.getManifest().manifest_version,
     
     value_updated = false,
-    background_window = chrome.extension.getBackgroundPage();
+    background_window = ( ( MANIFEST_VERSION < 3 ) && chrome.extension && ( typeof chrome.extension.getBackgroundPage == 'function' ) )
+        ? chrome.extension.getBackgroundPage()
+        : null;
 
 if ( ! background_window ) {
     background_window = {
@@ -114,6 +116,10 @@ var get_active_tab_info = function() {
                         type : 'GET_TAB_INFO',
                         tab_id : tab_id,
                     }, function ( response ) {
+                        if ( chrome.runtime.lastError || ( ! response ) ) {
+                            reject();
+                            return;
+                        }
                         resolve_tab_info( response.tab_info );
                     } );
                 }
@@ -439,8 +445,7 @@ $( async function () {
         
         async function set_operation( next_operation ) {
             var button_text = ( next_operation ) ? ( chrome.i18n.getMessage( 'STOP' ) ) : ( chrome.i18n.getMessage( 'START' ) ),
-                path_to_img = ( IS_EDGE ) ? 'img' : '../img',
-                icon_path = ( next_operation ) ? ( path_to_img + '/icon_16.png' ) : ( path_to_img + '/icon_16-gray.png' );
+                icon_path = ( next_operation ) ? '/img/icon_16.png' : '/img/icon_16-gray.png';
             
             jq_operation.val( button_text );
             ( chrome.action || chrome.browserAction ).setIcon( { path : icon_path } );

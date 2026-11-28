@@ -141,7 +141,7 @@ var SCRIPT_NAME = 'twMediaDownloader',
     DEBUG = false,
     self = undefined;
 
-if ( ! /^https:\/\/(?:mobile\.)?x\.com(?!\/account\/login_verification)/.test( w.location.href ) ) {
+if ( ! /^https:\/\/(?:mobile\.|pro\.)?x\.com(?!\/account\/login_verification)/.test( w.location.href ) ) {
     if ( ( ! IS_CHROME_EXTENSION ) && ( typeof Twitter != 'undefined' ) ) {
         // Twitter OAuth 認証用ポップアップとして起動した場合は、Twitter.initialize() により tokens 取得用処理を実施（内部でTwitter.initializePopupWindow()を呼び出し）
         // ※ユーザースクリプトでの処理（拡張機能の場合、session.jsにて実施）
@@ -152,7 +152,7 @@ if ( ! /^https:\/\/(?:mobile\.)?x\.com(?!\/account\/login_verification)/.test( w
     return;
 }
 
-if ( /^https:\/\/(?:mobile\.)?x\.com\/i\/cards/.test( w.location.href ) ) {
+if ( /^https:\/\/(?:mobile\.|pro\.)?x\.com\/i\/cards/.test( w.location.href ) ) {
     // https://x.com/i/cards/～ では実行しない
     return;
 }
@@ -163,7 +163,7 @@ if ( ! d.querySelector( 'div#react-root' ) ) {
 }
 
 [ 'jQuery', 'JSZip', 'Decimal', 'TwitterTimeline' ].map( ( library_name ) => {
-    if ( typeof window[ library_name ] ) {
+    if ( typeof window[ library_name ] !== 'undefined' ) {
         return;
     }
     
@@ -632,7 +632,9 @@ function get_img_url( img_url, kind, old_format ) {
             img_url += ':' + kind;
         }
         
-        img_url = img_url.replace( /\.([^.]+):\w*$/, '' ) + '?format=' + RegExp.$1 + '&name=' + kind;
+        const ext_match = img_url.match( /\.([^.:]+):\w*$/ );
+        const ext = ext_match ? ext_match[ 1 ] : 'jpg';
+        img_url = img_url.replace( /\.[^.:]+:\w*$/, '' ) + '?format=' + ext + '&name=' + kind;
     }
     
     return img_url;
@@ -649,16 +651,25 @@ function get_img_url_orig( img_url ) {
 
 
 function get_img_extension( img_url, extension_list ) {
+    try {
+        const format = new URL( img_url ).searchParams.get( 'format' );
+        if ( format ) {
+            return format.toLowerCase();
+        }
+    }
+    catch ( error ) {
+    }
+    
     img_url = normalize_img_url( img_url );
     
     var extension = '';
     
-    extension_list = ( extension_list ) ? extension_list : [ 'png', 'jpg', 'gif' ];
+    extension_list = ( extension_list ) ? extension_list : [ 'png', 'jpg', 'jpeg', 'webp', 'gif' ];
     
-    if ( img_url.match( new RegExp( '\.(' + extension_list.join('|') + ')' ) ) ) {
-        extension = RegExp.$1;
+    if ( img_url.match( new RegExp( '\\.(' + extension_list.join( '|' ) + ')', 'i' ) ) ) {
+        extension = RegExp.$1.toLowerCase();
     }
-    return extension;
+    return extension || 'jpg';
 } // end of get_img_extension()
 
 
@@ -700,11 +711,16 @@ var get_logined_screen_name = ( () => {
         var screen_name,
             $user_link;
         
-        ////$user_link = $( 'nav[role="navigation"] > a[role="link"]:has(img[src*="profile_images/"])' ); // 遅い→ :has() を未使用にすることで効果大
-        //$user_link = $( 'nav[role="navigation"] > a[role="link"]' ).filter( function () {return ( 0 < $( this ).find( 'img[src*="profile_images/"]' ).length );} );
-        //
-        //screen_name = ( $user_link.attr( 'href' ) || '' ).replace( /^.*\//g, '' );
-        screen_name = $('header[role="banner"] div[role="button"][data-testid="SideNav_AccountSwitcher_Button"] div[dir="ltr"]>span').text().trim().replace( /^@/, '' );
+        screen_name = $( 'header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"] span' )
+            .filter( function () { return /^@[A-Za-z0-9_]+$/.test( $( this ).text().trim() ); } )
+            .first()
+            .text()
+            .trim()
+            .replace( /^@/, '' );
+        
+        if ( ! screen_name ) {
+            screen_name = $( 'header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"] div[dir="ltr"]>span' ).text().trim().replace( /^@/, '' );
+        }
         
         if ( screen_name ) {
             logined_screen_name = screen_name;
@@ -848,7 +864,7 @@ function get_tweet_id( url ) {
     
     url = url.trim();
     
-    if ( url.match( /^https?:\/\/(?:mobile\.)?x\.com\/[^\/]+\/[^\/]+\/(\d+)(?:$|\/)/ ) ) {
+    if ( url.match( /^https?:\/\/(?:mobile\.|pro\.)?x\.com\/[^\/]+\/[^\/]+\/(\d+)(?:$|\/)/ ) ) {
         return RegExp.$1;
     }
     
@@ -953,15 +969,72 @@ function string_to_arraybuffer( source_string ) {
 } // end of string_to_arraybuffer()
 
 
+function base64_to_arraybuffer( base64 ) {
+    const binary_string = atob( base64 );
+    const len = binary_string.length;
+    const bytes = new Uint8Array( len );
+    for ( let i = 0; i < len; i ++ ) {
+        bytes[ i ] = binary_string.charCodeAt( i );
+    }
+    return bytes.buffer;
+}
+
 var fetch_url = ( function () {
     if ( IS_CHROME_EXTENSION || ( typeof GM_xmlhttpRequest != 'function' ) ) {
         return function ( url, options ) {
+            var response_type = ( options.responseType ) ? ( options.responseType ) : 'arraybuffer';
             var xhr = new XMLHttpRequest();
+            var fallback_to_background = () => {
+                if ( ! ( IS_CHROME_EXTENSION && typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage ) ) {
+                    if ( typeof options.onerror == 'function' ) {
+                        options.onerror( xhr );
+                    }
+                    if ( typeof options.oncomplete == 'function' ) {
+                        options.oncomplete( xhr );
+                    }
+                    return;
+                }
+                chrome.runtime.sendMessage( {
+                    type : 'FETCH_MEDIA',
+                    url : url,
+                }, function ( response ) {
+                    if ( chrome.runtime.lastError || ! response || ! response.ok || ! response.base64 ) {
+                        var err_res = {
+                            status : ( response && response.status ) || 0,
+                            statusText : ( response && response.error ) || ( chrome.runtime.lastError && chrome.runtime.lastError.message ) || 'Network Error',
+                        };
+                        if ( typeof options.onerror == 'function' ) {
+                            options.onerror( err_res );
+                        }
+                        if ( typeof options.oncomplete == 'function' ) {
+                            options.oncomplete( err_res );
+                        }
+                        return;
+                    }
+                    var ab = base64_to_arraybuffer( response.base64 );
+                    var data = ( response_type === 'blob' ) ? new Blob( [ ab ], { type : response.contentType || 'application/octet-stream' } ) : ab;
+                    var ok_res = {
+                        status : response.status || 200,
+                        statusText : 'OK',
+                        response : data,
+                    };
+                    if ( typeof options.onload == 'function' ) {
+                        options.onload( ok_res );
+                    }
+                    if ( typeof options.oncomplete == 'function' ) {
+                        options.oncomplete( ok_res );
+                    }
+                } );
+            };
             
             xhr.open( 'GET', url, true );
-            xhr.responseType = ( options.responseType ) ? ( options.responseType ) : 'arraybuffer';
+            xhr.responseType = response_type;
             xhr.onload = function () {
                 if ( xhr.readyState != 4 ) {
+                    return;
+                }
+                if ( xhr.status === 0 ) {
+                    fallback_to_background();
                     return;
                 }
                 if ( typeof options.onload == 'function' ) {
@@ -972,12 +1045,7 @@ var fetch_url = ( function () {
                 }
             };
             xhr.onerror = function () {
-                if ( typeof options.onerror == 'function' ) {
-                    options.onerror( xhr );
-                }
-                if ( typeof options.oncomplete == 'function' ) {
-                    options.oncomplete( xhr );
-                }
+                fallback_to_background();
             };
             xhr.send();
         };
@@ -1378,111 +1446,19 @@ var [
         } )(), // end of twitter_api_delay()
         
         api2_get_tweet_info = ( tweet_id ) => {
-            var $deferred = new $.Deferred(),
-                csrf_token = get_csrf_token(),
-                api2_url = API2_CONVERSATION_BASE.replace( '#TWEETID#', tweet_id );
+            var $deferred = new $.Deferred();
             
-            if ( ! csrf_token ) {
-                $deferred.reject( {
-                    status : 0
-                ,   statusText : 'Illegal condition'
-                }, 'Invalid csrf token' );
-                
-                return $deferred.promise();
-            }
-            
-            /*
-            //var api_headers = {
-            //        'Authorization' : 'Bearer ' + API2_AUTHORIZATION_BEARER
-            //    ,   'x-csrf-token' : csrf_token
-            //    ,   'x-twitter-active-user' : 'yes'
-            //    ,   'x-twitter-auth-type' : 'OAuth2Session'
-            //    ,   'x-twitter-client-language' : get_language()
-            //    };
-            */
-            
-            var create_api_headers = ( api_url ) => {
-                    var headers = {
-                            'Authorization' : 'Bearer ' + ( ( ( api_url || '' ).indexOf( '/2/' ) < 0 ) ? API_AUTHORIZATION_BEARER : API2_AUTHORIZATION_BEARER ),
-                            'x-csrf-token' : csrf_token,
-                            'x-twitter-active-user' : 'yes',
-                            'x-twitter-auth-type' : 'OAuth2Session',
-                            'x-twitter-client-language' : get_language(),
-                        };
-                    
-                    if ( csrf_token.length == 32 ) {
-                        var guest_token = get_guest_token();
-                            
-                        if ( guest_token ) {
-                            headers[ 'x-guest-token' ] = guest_token;
-                        }
-                    }
-                    return headers;
-                };
-            
-            if (
-                ( ! IS_CHROME_EXTENSION ) ||
-                IS_FIREFOX
-            ) {
-                $.ajax( {
-                    type : 'GET'
-                ,   url : api2_url
-                ,   headers : create_api_headers( api2_url )
-                ,   dataType : 'json'
-                ,   xhrFields : {
-                        withCredentials : true
-                    }
-                } )
-                .done( function ( json, textStatus, jqXHR ) {
-                    log_debug( api2_url, json );
-                    try {
-                        $deferred.resolve( json.globalObjects.tweets[ tweet_id ] );
-                    }
-                    catch ( error ) {
-                        $deferred.reject( jqXHR, error );
-                    }
-                } )
-                .fail( function ( jqXHR, textStatus, errorThrown ) {
-                    log_error( api2_url, textStatus, jqXHR.status + ' ' + jqXHR.statusText );
-                    $deferred.reject( jqXHR, textStatus, errorThrown );
-                } );
-                
-                return $deferred.promise();
-            }
-            
-            /*
-            // Chrome 拡張機能の場合 api.x.com を呼ぶと、
-            // > Cross-Origin Read Blocking (CORB) blocked cross-origin response <url> with MIME type application/json. See https://www.chromestatus.com/feature/5629709824032768 for more details.
-            // のような警告が出て、レスポンスボディが空になってしまう
-            // 参考：
-            //   [Changes to Cross-Origin Requests in Chrome Extension Content Scripts - The Chromium Projects](https://www.chromium.org/Home/chromium-security/extension-content-script-fetches)
-            //   [Cross-Origin Read Blocking (CORB) とは - ASnoKaze blog](https://asnokaze.hatenablog.com/entry/2018/04/10/205717)
-            */
-            chrome.runtime.sendMessage( {
-                type : 'FETCH_JSON',
-                url : api2_url,
-                options : {
-                    method : 'GET',
-                    headers : create_api_headers( api2_url ),
-                    mode: 'cors',
-                    credentials: 'include',
-                },
-            }, function ( response ) {
-                log_debug( 'FETCH_JSON => response', response );
-                
-                if ( response.error ) {
-                    $deferred.reject( { status : response.error, statusText : '' }, 'fetch error' );
-                    return;
+            TWITTER_API.get_tweet_detail( tweet_id )
+            .then( ( tweet_info ) => {
+                if ( tweet_info ) {
+                    $deferred.resolve( tweet_info );
                 }
-                
-                try {
-                    $deferred.resolve( response.json.globalObjects.tweets[ tweet_id ] );
-                    // TODO: シークレット(incognito)モードだと、{"errors":[{"code":353,"message":"This request requires a matching csrf cookie and header."}]} のように返されてしまう
-                    // → manifest.json に『"incognito" : "split"』が必要だが、煩雑になる(Firefoxでは manifest.json 読み込み時にエラーとなる)ため、保留
+                else {
+                    $deferred.reject( { status : 404, statusText : 'Not Found' }, 'Tweet info not found' );
                 }
-                catch ( error ) {
-                    $deferred.reject( { status : 0, statusText : '' }, error );
-                }
+            } )
+            .catch( ( error ) => {
+                $deferred.reject( { status : 0, statusText : '' }, error );
             } );
             
             return $deferred.promise();
@@ -1625,6 +1601,7 @@ var download_media_timeline = ( function () {
         ,   is_for_bookmarks_timeline : false
         
         ,   cursor_to_continue : null // Like / Bookmarks タイムラインで継続する際の cursor
+        ,   continue_from_limit : false
         
         ,   $container : null
         ,   $log : null
@@ -2143,7 +2120,7 @@ var download_media_timeline = ( function () {
                             val = 0;
                         }
                         else if ( isNaN( val ) ) {
-                            val = OPTIONS.OPTIONS.DEFAULT_LIMIT_TWEET_NUMBER;
+                            val = OPTIONS.DEFAULT_LIMIT_TWEET_NUMBER;
                         }
                         limit_tweet_number = parseInt( val, 10 );
                         set_values( {
@@ -2458,6 +2435,7 @@ var download_media_timeline = ( function () {
                     screen_name = self.screen_name = get_screen_name(),
                     logined_screen_name = self.logined_screen_name = get_logined_screen_name(),
                     cursor_to_continue = self.cursor_to_continue = null,
+                    continue_from_limit = self.continue_from_limit = false,
                     last_date_range_info = await self.load_date_range_info().catch( ( error ) => {
                         log_error( 'load_date_range_info() error:', error );
                         return {};
@@ -2710,6 +2688,8 @@ var download_media_timeline = ( function () {
                             TimelineObject = new ClassTimeline( {
                                 screen_name : screen_name,
                                 max_tweet_id : max_tweet_id,
+                                cursor : self.cursor_to_continue,
+                                continue_from_limit : self.continue_from_limit,
                                 filter_info : specified_filter_info,
                             } );
                         }
@@ -2906,9 +2886,11 @@ var download_media_timeline = ( function () {
                     if ( OPTIONS.AUTO_CONTINUE && TimelineObject && ( TimelineObject.timeline_status != TIMELINE_STATUS.error ) && is_limited_by_some_factor() && min_id ) {
                         //self.cursor_to_continue = TimelineObject.cursor;
                         self.cursor_to_continue = TimelineObject.last_cursor;
+                        self.continue_from_limit = true;
                     }
                     else {
                         self.cursor_to_continue = null;
+                        self.continue_from_limit = false;
                     }
                     
                     TimelineObject = null;
@@ -3948,26 +3930,33 @@ var check_timeline_headers = ( function () {
 
 
 function parse_tweet( $tweet ) {
-    var $tweet_time = $tweet.find( 'a[role="link"] time[datetime]' ).filter( function () {
-            return $( this ).parents( 'div[role="link"]' ).length < 1;
+    var $tweet_time = $tweet.find( 'a time[datetime]' ).filter( function () {
+            return $( this ).closest( 'div[role="link"]' ).length < 1;
         } ).first(),
-        //is_individual_tweet = ( $tweet_time.length <= 0 ),
-        is_individual_tweet = ( $tweet.find( 'a[role="link"][href*="/status/"] ~ a[role="link"][href*="/help.x.com/"]' ).length > 0 ),
-        $caret_menu_button = $tweet.find( '[role="button"][data-testid="caret"]' ).first(),
-        //$source_label_container = ( is_individual_tweet ) ? $tweet.find( 'div[dir="auto"]' ).filter( function () {
-        //    return ( 0 < $( this ).children( 'a[role="link"][href*="/help.x.com/"]' ).length );
-        //} ) : $(),
-        $source_label_container = ( is_individual_tweet ) ? $tweet.find( 'a[role="link"][href*="/help.x.com/"]' ).parent() : $(),
-        $action_list_container = $tweet.find( 'div[role="group"]' ).first(),
-        $quote_container = $tweet.find( 'div[role="link"]' ).first().parent(),
-        $tweet_link = ( is_individual_tweet ) ? $source_label_container.find( 'a[role="link"][href^="/"][href*="/status/"]' ).first() : $tweet_time.parents( 'a[role="link"]' ).first(),
-        tweet_url = ( 0 < $tweet_link.length ) ? $tweet_link.attr( 'href' ) : new URL( location.href ).pathname,
+        $caret_menu_button = $tweet.find( '[data-testid="caret"]' ).first(),
+        $source_label_container = $tweet.find( 'a[role="link"][href*="/help.x.com/"]' ).parent(),
+        $action_list_container = $tweet.find( 'div[role="group"]' ).filter( function () {
+            return 0 < $( this ).find( '[data-testid="reply"],[data-testid="retweet"],[data-testid="like"],[data-testid="unlike"]' ).length;
+        } ).first();
+    
+    if ( $action_list_container.length < 1 ) {
+        $action_list_container = $tweet.find( 'div[role="group"]' ).first();
+    }
+    
+    var $quote_container = $tweet.find( 'div[role="link"]' ).first().parent(),
+        $tweet_link = ( 0 < $tweet_time.length ) ? $tweet_time.closest( 'a[href*="/status/"]' ).first() : $(),
+        _fallback_status_links = ( $tweet_link.length < 1 ) ? $tweet.find( 'a[href*="/status/"]' ).filter( function () {
+            var href = $( this ).attr( 'href' ) || '';
+            return ( $( this ).closest( 'div[role="link"]' ).length < 1 ) && /^\/[^\/]+\/status(?:es)?\/\d+(?:\/)?$/.test( href );
+        } ) : $(),
+        $effective_tweet_link = ( 0 < $tweet_link.length ) ? $tweet_link : _fallback_status_links.first(),
+        tweet_url = ( 0 < $effective_tweet_link.length ) ? $effective_tweet_link.attr( 'href' ) : new URL( location.href ).pathname,
         { screen_name, tweet_id } = ( tweet_url.match( /^\/([^\/]+)\/status(?:es)?\/(\d+)/ ) ) ? { screen_name : RegExp.$1, tweet_id : RegExp.$2 } : { screen_name : '_unknown_', tweet_id : 0 },
+        is_individual_tweet = ( /^\/[^\/]+\/status(?:es)?\/(\d+)/.test( location.pathname ) && ( RegExp.$1 === String( tweet_id ) ) ) || ( $tweet_time.length <= 0 ),
         timestamp_ms = ( () => {
             if ( 0 < $tweet_time.length ) {
                 return new Date( $tweet_time.attr( 'datetime' ) ).getTime();
             }
-            // TODO: 個別ツイートの場合、日付が取得できない→ツイートIDから取得しているが、2010年11月以前は未対応
             try {
                 return tweet_id_to_date( tweet_id ).getTime();
             }
@@ -3975,38 +3964,36 @@ function parse_tweet( $tweet ) {
                 return new Date().getTime();
             }
         } )(),
-        $all_image_links = $tweet.find( 'a[role="link"][href*="/status/"][href*="/photo/"]' ).filter( function () {
-            return /\/status\/\d+\/photo\/\d+$/.test( $( this ).attr( 'href' ) );
+        $all_image_links = $tweet.find( 'a[href*="/status/"][href*="/photo/"]' ).filter( function () {
+            return /\/status(?:es)?\/\d+\/photo\/\d+$/.test( $( this ).attr( 'href' ) || '' );
         } ),
         own_image_link_map = {},
         $own_image_links = $all_image_links.filter( function () {
-            return ( $( this ).attr( 'href' ).match( /^\/([^\/]+)\/status(?:es)?\/(\d+)/ ) && ( screen_name == RegExp.$1 ) && ( tweet_id == RegExp.$2 ) );
+            var href = $( this ).attr( 'href' ) || '';
+            return ( href.match( /^\/([^\/]+)\/status(?:es)?\/(\d+)/ ) && ( screen_name.toLowerCase() == RegExp.$1.toLowerCase() ) && ( String( tweet_id ) == RegExp.$2 ) );
         } ).each( function () {
-            own_image_link_map[ $( this ).attr(' href' ) ] = true;
+            own_image_link_map[ $( this ).attr( 'href' ) ] = true;
         } ),
-        has_images = (0 < $own_image_links.length ),
+        has_images = ( 0 < $own_image_links.length ),
         $quote_image_links = $all_image_links.filter( function () {
-            return ( ! own_image_link_map[ $( this ).attr(' href' ) ] );
+            return ( ! own_image_link_map[ $( this ).attr( 'href' ) ] );
         } ),
-        $all_video_containers = $tweet.find( '[data-testid="previewInterstitial"],[data-testid="videoPlayer"]' ),
+        $all_video_containers = $tweet.find( '[data-testid="previewInterstitial"],[data-testid="videoPlayer"],[data-testid="videoComponent"]' ),
         $own_video_container = ( () => {
             var $own_video_container = $all_video_containers.filter( function () {
-                    return $( this ).parents( 'div[role="link"]' ).length < 1;
+                    return $( this ).closest( 'div[role="link"]' ).length < 1;
                 } ).first();
             
             if ( /(?:periscope)/i.test( $source_label_container.text() ) ) {
-                // ツイートソースをもとに除外
                 return $();
             }
             
-            if ( 0 < $tweet.find( '[data-testid="card.wrapper"] a[role="link"][href^="/i/broadcasts/"]' ).length ) {
-                // ライブ放送（Broadcast）は除外
+            if ( 0 < $tweet.find( '[data-testid="card.wrapper"] a[href^="/i/broadcasts/"]' ).length ) {
                 return $();
             }
             
             if ( $own_video_container.data( 'testid' ) == 'previewInterstitial' ) {
-                // 動画自動再生がOFFの場合
-                if ( $own_video_container.find( '[data-testid="playButton"]' ).length < 1 ) {
+                if ( ( $own_video_container.find( '[data-testid="playButton"]' ).length < 1 ) && ( $own_video_container.find( 'video' ).length < 1 ) ) {
                     return $();
                 }
             }
@@ -4017,16 +4004,16 @@ function parse_tweet( $tweet ) {
             var $player = $own_video_container.find( 'div[style*="background-image"]' ).first(),
                 background_image_url = $player.css( 'background-image' );
             
-            if ( background_image_url ) {
-                if ( /tweet_video_thumb/.test( background_image_url ) ) {
-                    return true;
-                }
+            if ( background_image_url && /tweet_video_thumb/.test( background_image_url ) ) {
+                return true;
             }
             
             var $video = $own_video_container.find( 'video' );
             
             if ( 0 < $video.length ) {
-                if ( /video\.twimg\.com\/tweet_video\/.*?\.mp4/.test( $video.attr( 'src' ) ) ) {
+                var vsrc = $video.attr( 'src' ) || '';
+                var vposter = $video.attr( 'poster' ) || '';
+                if ( /video\.twimg\.com\/tweet_video\/.*?\.mp4/.test( vsrc ) || /tweet_video_thumb/.test( vposter ) ) {
                     return true;
                 }
             }
@@ -4045,13 +4032,15 @@ function parse_tweet( $tweet ) {
             return 0 < $gif_marks.length;
         } )(),
         has_media = has_images || has_video,
-        media_number = ( has_video ) ? $own_video_container.length : $own_image_links.length,
+        media_number = ( has_video ? 1 : 0 ) + $own_image_links.length,
         is_min_render_complete = ( () => {
             if ( $caret_menu_button.length < 1 ) return false;
             if ( $action_list_container.length < 1 ) return false;
-            if ( $tweet_link.length < 1 ) return false;
+            if ( ! tweet_id ) return false;
             return true;
         } )();
+    
+    $tweet_link = $effective_tweet_link;
     
     return {
         $tweet,
@@ -4257,15 +4246,14 @@ function setup_image_download_button( $tweet, $media_button ) {
                 
                 if ( api_result.tweet_info ) {
                     try {
-                        try {
-                            image_urls = api_result.tweet_info.extended_entities.media.map( ( media ) => {
-                                return get_img_url( media.media_url_https, ( media.features.orig ) ? 'orig' : 'large' );
-                            } );
-                        }
-                        catch ( error ) {
-                            image_urls = api_result.tweet_info.entities.media.map( ( media ) => {
-                                return get_img_url( media.media_url_https, ( media.features.orig ) ? 'orig' : 'large' );
-                            } );
+                        var api_media = ( api_result.tweet_info.extended_entities && api_result.tweet_info.extended_entities.media ) ||
+                            ( api_result.tweet_info.entities && api_result.tweet_info.entities.media ) ||
+                            [];
+                        var photo_urls = api_media
+                            .filter( ( media ) => ! media.type || media.type === 'photo' )
+                            .map( ( media ) => get_img_url( media.media_url_https, ( media.features && media.features.orig ) ? 'orig' : 'orig' ) );
+                        if ( 0 < photo_urls.length ) {
+                            image_urls = photo_urls;
                         }
                         created_at = api_result.tweet_info.created_at;
                         image_info_fixed = true;
@@ -4277,6 +4265,12 @@ function setup_image_download_button( $tweet, $media_button ) {
                 else {
                     log_error( 'failed to get tweet_info', api_result );
                 }
+            }
+            
+            if ( image_urls.length < 1 ) {
+                alert( 'Image URL could not be found !' );
+                enable_button();
+                return;
             }
             
             zip = new JSZip();
@@ -4343,11 +4337,12 @@ function setup_image_download_button( $tweet, $media_button ) {
                 
                 tweet_info.$own_image_links.each( function () {
                     var $image_link = $( this );
+                    var img_src = $image_link.find( 'img[src*="pbs.twimg.com/media/"]' ).first().attr( 'src' ) ||
+                        $image_link.find( 'div[aria-label] > img[src*="//pbs.twimg.com/media/"]' ).attr( 'src' );
                     
                     image_info_list.push( {
                         id : parseInt( ( $image_link.attr( 'href' ) || '0' ).replace( /^.*\/photo\//, '' ), 10 ),
-                        image_url : $image_link.find( 'div[aria-label] > img[src*="//pbs.twimg.com/media/"]' ).attr( 'src' ),
-                        // TODO: まれにDOMから img[src] が取得できないケースあり（例: https://x.com/furyutei/status/1410195533956751362）
+                        image_url : img_src,
                     } );
                 } );
                 
@@ -4373,9 +4368,8 @@ function setup_video_download_button( $tweet, $media_button ) {
     $media_button.text( OPTIONS.VIDEO_DOWNLOAD_LINK_TEXT );
     
     var clickable = true,
-        video_url = null,
+        video_items = [],
         tweet_info = null,
-        media_prefix = 'vid',
         created_at = null,
         
         disable_button = () => {
@@ -4388,10 +4382,53 @@ function setup_video_download_button( $tweet, $media_button ) {
             clickable = true;
         },
         
+        pick_best_mp4 = ( video_info ) => {
+            var variants = ( video_info && video_info.variants ) || [],
+                best_url = null,
+                max_bitrate = -1;
+            
+            variants.forEach( ( variant ) => {
+                if ( variant && variant.content_type == 'video/mp4' ) {
+                    var br = ( typeof variant.bitrate === 'number' ) ? variant.bitrate : 0;
+                    if ( max_bitrate < br ) {
+                        best_url = variant.url;
+                        max_bitrate = br;
+                    }
+                }
+            } );
+            return best_url;
+        },
+        
+        try_dom_gif_fallback = () => {
+            try {
+                var $v = tweet_info.$own_video_container.find( 'video' ).first();
+                var src = $v.attr( 'src' ) || '';
+                if ( /video\.twimg\.com\/tweet_video\/.*?\.mp4/.test( src ) ) {
+                    return [ { url : src, prefix : 'gif' } ];
+                }
+                var poster = $v.attr( 'poster' ) || '';
+                var bg = tweet_info.$own_video_container.find( 'div[style*="background-image"]' ).first().css( 'background-image' ) || '';
+                var thumb = poster || bg;
+                var m = thumb.match( /tweet_video_thumb\/([^.?/"')]+)/ );
+                if ( m ) {
+                    return [ { url : GIF_VIDEO_URL_BASE.replace( '#VIDEO_ID#', m[ 1 ] ), prefix : 'gif' } ];
+                }
+            }
+            catch ( error ) {
+            }
+            return [];
+        },
+        
         update_video_info = async () => {
+            video_items = [];
             var api_result = await async_get_tweet_info( tweet_info.tweet_id );
             
             if ( ! api_result.tweet_info ) {
+                var dom_gifs = try_dom_gif_fallback();
+                if ( 0 < dom_gifs.length ) {
+                    video_items = dom_gifs;
+                    return;
+                }
                 log_error( 'failed to get tweet_info', api_result );
                 alert( 'Failed to get tweet information !' );
                 return;
@@ -4400,125 +4437,113 @@ function setup_video_download_button( $tweet, $media_button ) {
             created_at = api_result.tweet_info.created_at;
             
             try {
-                media_prefix = ( api_result.tweet_info.extended_entities.media[ 0 ].type == 'animated_gif' ) ? 'gif' : 'vid';
-            }
-            catch ( error ) {
-            }
-            
-            try {
-                switch ( media_prefix ) {
-                    case 'gif' : ( () => {
-                        video_url = api_result.tweet_info.extended_entities.media[ 0 ].video_info.variants[ 0 ].url;
-                    } )();
-                    break;
-                    
-                    default : await ( async () => {
-                        var video_info;
-                        
+                var media_arr = ( api_result.tweet_info.extended_entities && api_result.tweet_info.extended_entities.media ) ||
+                    ( api_result.tweet_info.entities && api_result.tweet_info.entities.media ) ||
+                    [];
+                
+                media_arr.forEach( ( media ) => {
+                    if ( ! media ) return;
+                    if ( media.type === 'animated_gif' ) {
+                        var gif_url = pick_best_mp4( media.video_info ) || ( media.video_info && media.video_info.variants && media.video_info.variants[ 0 ] && media.video_info.variants[ 0 ].url );
+                        if ( gif_url ) {
+                            video_items.push( { url : gif_url, prefix : 'gif' } );
+                        }
+                    }
+                    else if ( media.type === 'video' ) {
+                        var mp4_url = pick_best_mp4( media.video_info );
+                        if ( mp4_url ) {
+                            video_items.push( { url : mp4_url, prefix : 'vid' } );
+                        }
+                    }
+                } );
+                
+                if ( video_items.length < 1 && api_result.tweet_info.card && api_result.tweet_info.card.binding_values ) {
+                    var binding_values = api_result.tweet_info.card.binding_values;
+                    if ( binding_values.unified_card && binding_values.unified_card.string_value ) {
                         try {
-                            try {
-                                video_info = api_result.tweet_info.extended_entities.media[ 0 ].video_info;
-                            }
-                            catch ( error ) {
-                                // [Issue #54: Get video from tweets generated with Twitter for Advertisers tool](https://github.com/furyutei/twMediaDownloader/issues/54#issuecomment-806267490) への対応
-                                var unified_card_info = JSON.parse( api_result.tweet_info.card.binding_values.unified_card.string_value );
-                                
-                                video_info = unified_card_info.media_entities[ unified_card_info.component_objects.media_1.data.id ].video_info;
-                            }
-                            var variants = video_info.variants,
-                                max_bitrate = -1;
-                            
-                            variants.map( ( variant ) => {
-                                if ( ( variant.content_type == 'video/mp4' ) && ( variant.bitrate ) && ( max_bitrate < variant.bitrate ) ) {
-                                    video_url = variant.url;
-                                    max_bitrate = variant.bitrate;
+                            var unified_card_info = JSON.parse( binding_values.unified_card.string_value );
+                            var comp = unified_card_info.component_objects && ( unified_card_info.component_objects.media_1 || Object.values( unified_card_info.component_objects ).find( c => c && c.data && c.data.id && unified_card_info.media_entities && unified_card_info.media_entities[ c.data.id ] ) );
+                            if ( comp ) {
+                                var uc_url = pick_best_mp4( unified_card_info.media_entities[ comp.data.id ].video_info );
+                                if ( uc_url ) {
+                                    video_items.push( { url : uc_url, prefix : 'vid' } );
                                 }
+                            }
+                        }
+                        catch ( e ) {
+                        }
+                    }
+                    if ( video_items.length < 1 && ( binding_values.player_stream_url || binding_values.amplify_url_vmap ) ) {
+                        var stream_url = ( binding_values.player_stream_url || binding_values.amplify_url_vmap ).string_value;
+                        if ( /\.mp4(?:\?|$)/.test( stream_url ) ) {
+                            video_items.push( { url : stream_url, prefix : 'vid' } );
+                        }
+                        else if ( stream_url ) {
+                            await new Promise( ( resolve ) => {
+                                $.ajax( {
+                                    type : 'GET',
+                                    url : stream_url,
+                                    dataType : 'xml',
+                                } )
+                                .done( ( xml ) => {
+                                    var best_xml_url = null, max_bitrate = -1;
+                                    $( xml ).find( 'tw\\:videoVariants > tw\\:videoVariant' ).each( function () {
+                                        var $variant = $( this ),
+                                            url = decodeURIComponent( $variant.attr( 'url' ) || '' ),
+                                            content_type = $variant.attr( 'content_type' ),
+                                            bit_rate = parseInt( $variant.attr( 'bit_rate' ), 10 );
+                                        if ( ( content_type == 'video/mp4' ) && bit_rate && ( max_bitrate < bit_rate ) ) {
+                                            best_xml_url = url;
+                                            max_bitrate = bit_rate;
+                                        }
+                                    } );
+                                    if ( best_xml_url ) {
+                                        video_items.push( { url : best_xml_url, prefix : 'vid' } );
+                                    }
+                                    resolve();
+                                } )
+                                .fail( () => resolve() );
                             } );
                         }
-                        catch ( error ) {
-                            // [Issue #54: Get video from tweets generated with Twitter for Advertisers tool](https://github.com/furyutei/twMediaDownloader/issues/54) への対応
-                            try {
-                                var binding_values = api_result.tweet_info.card.binding_values,
-                                    stream_url = ( binding_values.player_stream_url || binding_values.amplify_url_vmap ).string_value;
-                                
-                                if ( /\.mp4(?:\?|$)/.test( stream_url ) ) {
-                                    video_url = stream_url;
-                                    return;
-                                }
-                                
-                                await new Promise( ( resolve, reject ) => {
-                                    $.ajax( {
-                                        type : 'GET',
-                                        url : stream_url,
-                                        dataType: 'xml',
-                                    } )
-                                    .done( ( xml, textStatus, jqXHR ) => {
-                                        var max_bitrate = -1;
-                                        
-                                        $( xml ).find( 'tw\\:videoVariants > tw\\:videoVariant' ).each( function () {
-                                            var $variant = $( this ),
-                                                url = decodeURIComponent( $variant.attr( 'url' ) || '' ),
-                                                content_type = $variant.attr( 'content_type' ),
-                                                bit_rate = parseInt( $variant.attr( 'bit_rate' ), 10 );
-                                            
-                                            if ( ( content_type == 'video/mp4' ) && ( bit_rate ) && ( max_bitrate < bit_rate ) ) {
-                                                video_url = url;
-                                                max_bitrate = bit_rate;
-                                            }
-                                        } );
-                                        resolve();
-                                    } )
-                                    .fail( function ( jqXHR, textStatus, errorThrown ) {
-                                        var error_message = get_jqxhr_error_message( jqXHR );
-                                        
-                                        log_error( tweet_info.tweet_id, textStatus, jqXHR.status + ' ' + jqXHR.statusText, error_message );
-                                        resolve();
-                                    } )
-                                    .always( () => {
-                                    } );
-                                } );
-                            }
-                            catch ( error2 ) {
-                                log_error( tweet_info.tweet_id, error, error2 );
-                                // TODO: 外部動画等は未サポート
-                                log_info( 'response(api_result):', api_result );
-                            }
-                        }
-                    } )();
-                    break;
+                    }
+                }
+                
+                if ( video_items.length < 1 ) {
+                    video_items = try_dom_gif_fallback();
                 }
             }
             catch ( error ) {
                 log_error( 'failed to analyze tweet_info', error );
-                alert( 'Faild to analyze tweet information !' );
+                alert( 'Failed to analyze tweet information !' );
             }
         },
         
         open_video = () => {
-            if ( video_url ) {
-                w.open( video_url );
+            if ( 0 < video_items.length ) {
+                if ( 1 < video_items.length && typeof extension_functions != 'undefined' ) {
+                    extension_functions.open_multi_tabs( video_items.map( i => i.url ) );
+                }
+                else {
+                    video_items.forEach( i => w.open( i.url ) );
+                }
                 enable_button();
                 return;
             }
             
-            var child_window;
-            
-            // ポップアップブロック対策
-            if ( IS_FIREFOX ) {
-                child_window = w.open( 'about:blank', '_blank' ); // 空ページを開いておく
-                // TODO: LOADING_IMAGE_URL だと fetch() 後には child_window が DeadObject 化してしまう
-            }
-            else {
-                child_window = w.open( LOADING_IMAGE_URL, '_blank' ); // ダミー画像を開いておく
-            }
+            var child_window = IS_FIREFOX ? w.open( 'about:blank', '_blank' ) : w.open( LOADING_IMAGE_URL, '_blank' );
             
             ( async () => {
                 await update_video_info();
                 
-                if ( video_url ) {
-                    child_window.location.replace( video_url );
+                if ( 0 < video_items.length ) {
+                    if ( child_window ) {
+                        child_window.location.replace( video_items[ 0 ].url );
+                    }
+                    for ( let i = 1; i < video_items.length; i ++ ) {
+                        w.open( video_items[ i ].url );
+                    }
                 }
-                else {
+                else if ( child_window ) {
                     child_window.close();
                 }
                 enable_button();
@@ -4526,35 +4551,80 @@ function setup_video_download_button( $tweet, $media_button ) {
         },
         
         download_video = async () => {
-            if ( ! video_url ) {
+            if ( video_items.length < 1 ) {
                 await update_video_info();
             }
             
-            if ( ! video_url ) {
-                enable_button();
-                return;
-            }
-            
-            var fetch_result = await async_fetch_media( video_url, 'blob' );
-            
-            if ( fetch_result.error ) {
-                log_error( 'download failure', video_url, fetch_result.error, fetch_result.response );
-                alert( 'Video download failed !' );
+            if ( video_items.length < 1 ) {
                 enable_button();
                 return;
             }
             
             var timestamp_ms = created_at ? new Date( created_at ).getTime() : tweet_info.timestamp_ms,
                 date = new Date( parseInt( timestamp_ms, 10 ) ),
-                timestamp = format_date( date, 'YYYYMMDD_hhmmss' ),
-                filename = [
+                timestamp = format_date( date, 'YYYYMMDD_hhmmss' );
+            
+            if ( video_items.length === 1 ) {
+                var single = video_items[ 0 ];
+                var fetch_result = await async_fetch_media( single.url, 'blob' );
+                
+                if ( fetch_result.error ) {
+                    log_error( 'download failure', single.url, fetch_result.error, fetch_result.response );
+                    alert( 'Video download failed !' );
+                    enable_button();
+                    return;
+                }
+                
+                var filename = [
                     tweet_info.screen_name,
                     tweet_info.tweet_id,
                     timestamp,
-                    media_prefix + '1'
-                ].join( '-' ) + '.' + get_video_extension( video_url );
+                    single.prefix + '1',
+                ].join( '-' ) + '.' + get_video_extension( single.url );
+                
+                download_blob( filename, fetch_result.response );
+                enable_button();
+                return;
+            }
             
-            download_blob( filename, fetch_result.response );
+            var zip = new JSZip();
+            var zipdate = adjust_date_for_zip( date );
+            var vid_index = 0;
+            
+            for ( let item of video_items ) {
+                var res = await async_fetch_media( item.url, 'arraybuffer' );
+                if ( res.error ) {
+                    log_error( 'download failure', item.url, res.error, res.response );
+                    continue;
+                }
+                vid_index ++;
+                var item_filename = [
+                    tweet_info.screen_name,
+                    tweet_info.tweet_id,
+                    timestamp,
+                    item.prefix + vid_index,
+                ].join( '-' ) + '.' + get_video_extension( item.url );
+                zip.file( item_filename, res.response, { date : zipdate } );
+            }
+            
+            if ( vid_index < 1 ) {
+                alert( 'Video download failed !' );
+                enable_button();
+                return;
+            }
+            
+            var zip_filename = [
+                tweet_info.screen_name,
+                tweet_info.tweet_id,
+                timestamp,
+                'vid',
+            ].join( '-' ) + '.zip';
+            
+            var download_result = await async_download_zip( zip, zip_filename );
+            if ( download_result.error ) {
+                log_error( 'Error in zip.generateAsync()', download_result.error );
+                alert( 'ZIP download failed !' );
+            }
             enable_button();
         },
         
@@ -4585,7 +4655,8 @@ function setup_video_download_button( $tweet, $media_button ) {
 
 function add_media_button_to_tweet( $tweet ) {
     var media_button_class_name = SCRIPT_NAME + '_media_button',
-        tweet_profile_class_name = SCRIPT_NAME + '_tweet_profile';
+        img_button_class_name = SCRIPT_NAME + '_media_button_img',
+        vid_button_class_name = SCRIPT_NAME + '_media_button_vid';
     
     var tweet_info = parse_tweet( $tweet );
 
@@ -4597,58 +4668,49 @@ function add_media_button_to_tweet( $tweet ) {
         return false;
     }
     
-    if ( tweet_info.has.images ) {
-        if ( ! OPTIONS.IMAGE_DOWNLOAD_LINK ) {
-            return false;
-        }
-    }
-    else {
-        if ( ! OPTIONS.VIDEO_DOWNLOAD_LINK ) {
-            return false;
-        }
-    }
-    
     update_video_mark( tweet_info );
     
-    var $action_list = ( 0 < tweet_info.$source_label_container.length ) ? tweet_info.$source_label_container : tweet_info.$action_list_container,
-        $media_button_container = $action_list.find( '.' + media_button_class_name );
-    
-    if ( 0 < $media_button_container.length ) {
+    var $action_list = ( 0 < tweet_info.$action_list_container.length ) ? tweet_info.$action_list_container : tweet_info.$source_label_container;
+    if ( $action_list.length < 1 ) {
         return false;
     }
     
     var tooltip_title = ( OPTIONS.OPEN_MEDIA_LINK_BY_DEFAULT ) ? OPTIONS.OPEN_MEDIA_LINK : OPTIONS.DOWNLOAD_MEDIA_TITLE,
-        tooltip_alt_title = ( OPTIONS.OPEN_MEDIA_LINK_BY_DEFAULT ) ? OPTIONS.DOWNLOAD_MEDIA_TITLE : OPTIONS.OPEN_MEDIA_LINK;
+        tooltip_alt_title = ( OPTIONS.OPEN_MEDIA_LINK_BY_DEFAULT ) ? OPTIONS.DOWNLOAD_MEDIA_TITLE : OPTIONS.OPEN_MEDIA_LINK,
+        added_count = 0,
+        $action_more = $action_list.find( '.ProfileTweet-action--more' );
     
-    $media_button_container = $( '<div class="ProfileTweet-action js-tooltip"><button/></div>' )
-        .addClass( media_button_class_name )
-        .attr( 'title', 'Click: ' + tooltip_title + ' / \n' + ( IS_MAC ? '[option]' : '[Alt]' ) + '+Click: ' + tooltip_alt_title )
-        .css( {
-            'display' : 'none'
-        } );
-    
-    var $media_button = $media_button_container.find( 'button:first' ).addClass( 'btn' );
-    
-    if ( tweet_info.has.images ) {
-        setup_image_download_button( $tweet, $media_button );
-    }
-    else {
-        setup_video_download_button( $tweet, $media_button );
-    }
-    
-    var $action_more = $action_list.find( '.ProfileTweet-action--more' );
-    
-    if ( 0 < $action_more.length ) {
-        // 操作性のため、「その他」メニュー("float:right;"指定)よりも左側に挿入
-        $action_more.before( $media_button_container );
-    }
-    else {
-        $action_list.append( $media_button_container );
+    function append_kind_button( kind_class, setup_fn ) {
+        if ( 0 < $action_list.find( '.' + kind_class ).length ) {
+            return;
+        }
+        var $container = $( '<div class="ProfileTweet-action js-tooltip"><button/></div>' )
+            .addClass( media_button_class_name )
+            .addClass( kind_class )
+            .attr( 'title', 'Click: ' + tooltip_title + ' / \n' + ( IS_MAC ? '[option]' : '[Alt]' ) + '+Click: ' + tooltip_alt_title )
+            .css( { 'display' : 'inline-flex', 'align-items' : 'center' } );
+        
+        var $btn = $container.find( 'button:first' ).addClass( 'btn' );
+        setup_fn( $tweet, $btn );
+        
+        if ( 0 < $action_more.length ) {
+            $action_more.before( $container );
+        }
+        else {
+            $action_list.append( $container );
+        }
+        added_count ++;
     }
     
-    $media_button_container.css( 'display', 'inline-block' );
+    if ( tweet_info.has.images && OPTIONS.IMAGE_DOWNLOAD_LINK ) {
+        append_kind_button( img_button_class_name, setup_image_download_button );
+    }
     
-    return ( 0 < $media_button_container.length );
+    if ( tweet_info.has.video && OPTIONS.VIDEO_DOWNLOAD_LINK ) {
+        append_kind_button( vid_button_class_name, setup_video_download_button );
+    }
+    
+    return ( 0 < added_count );
 } // end of add_media_button_to_tweet()
 
 
@@ -4665,16 +4727,13 @@ function check_media_tweets( node ) {
     }
     
     $tweets = $node
-        //.find( 'div[data-testid="primaryColumn"] article[role="article"]:has(div[data-testid="tweet"]):has(div[aria-label]):not(:has(.' + SCRIPT_NAME + '_media_button))' ) // → :has() を使わなくしてもそれ程パフォーマンスは変わらない
-        .find( 'div[data-testid="primaryColumn"] article[role="article"]' )
+        .find( 'div[data-testid="primaryColumn"] article[data-testid="tweet"], div[data-testid="primaryColumn"] article[role="article"]' )
         .filter( function () {
             var $tweet = $( this );
             
             return (
                 ( ! $tweet.hasClass( SCRIPT_NAME + '_touched' ) ) &&
-                ( ( $tweet.attr( 'data-testid' ) == 'tweet' ) || ( 0 < $tweet.find( 'div[data-testid="tweet"]' ).length ) ) &&
-                ( 0 < $tweet.find( 'div[aria-label]' ).length ) &&
-                ( $tweet.find( '.' + SCRIPT_NAME + '_media_button' ).length <= 0 ) &&
+                ( ( $tweet.attr( 'data-testid' ) == 'tweet' ) || ( 0 < $tweet.find( '[data-testid="tweet"]' ).length ) ) &&
                 ( $tweet.find( 'a.' + SCRIPT_NAME + '_tweet_profile' ).length <= 0 )
             );
         } );

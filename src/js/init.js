@@ -14,6 +14,24 @@ var global_params = {},
     current_url = location.href;
 
 
+// Firefox MV2 fallback: inject MAIN-world interceptor script into page DOM
+if ( w.IS_FIREFOX && /^https?:\/\/(?:mobile\.|pro\.)?x\.com\//.test( location.href ) && w === w.top ) {
+    try {
+        var interceptor_script = d.createElement( 'script' );
+        interceptor_script.src = chrome.runtime.getURL( 'js/graphql_interceptor.js' );
+        interceptor_script.async = false;
+        interceptor_script.onload = function () {
+            if ( interceptor_script.parentNode ) {
+                interceptor_script.parentNode.removeChild( interceptor_script );
+            }
+        };
+        ( d.head || d.documentElement ).appendChild( interceptor_script );
+    }
+    catch ( error ) {
+    }
+}
+
+
 function get_bool( value ) {
     if ( value === undefined ) {
         return null;
@@ -25,7 +43,7 @@ function get_bool( value ) {
         return true;
     }
     return null;
-}  // end of get_bool()
+} // end of get_bool()
 
 
 function get_int( value ) {
@@ -45,26 +63,20 @@ function get_text( value ) {
 
 
 function send_content_scripts_info() {
-    chrome.runtime.sendMessage( {
-        type : 'NOTIFICATION_ONLOAD',
-        info : {
-            url : location.href,
-        }
-    }, function ( response ) {
-        /*
-        //window.addEventListener( 'beforeunload', function ( event ) {
-        //    // TODO: メッセージが送信できないケース有り ("Uncaught TypeError: Cannot read property 'sendMessage' of undefined")
-        //    chrome.runtime.sendMessage( {
-        //        type : 'NOTIFICATION_ONUNLOAD',
-        //        info : {
-        //            url : location.href,
-        //            event : 'onbeforeunload',
-        //        }
-        //    }, function ( response ) {
-        //    } );
-        //} );
-        */
-    } );
+    try {
+        chrome.runtime.sendMessage( {
+            type : 'NOTIFICATION_ONLOAD',
+            info : {
+                url : location.href,
+            }
+        }, function ( response ) {
+            if ( chrome.runtime.lastError ) {
+                return;
+            }
+        } );
+    }
+    catch ( error ) {
+    }
 } // end of send_content_scripts_info()
 
 
@@ -87,29 +99,41 @@ function get_init_function( message_type, option_name_to_function_map, namespace
                 options[ option_name ] = null;
                 return;
             }
-            options[ option_name ] =  option_name_to_function_map[ option_name ]( response[ option_name ] );
+            options[ option_name ] = option_name_to_function_map[ option_name ]( response[ option_name ] );
         } );
         return options;
     }
     
+    function observe_url_changes() {
+        var target = d.body || d.documentElement;
+        if ( ! target ) {
+            d.addEventListener( 'DOMContentLoaded', observe_url_changes, { once : true } );
+            return;
+        }
+        new MutationObserver( ( records ) => {
+            if ( current_url == location.href ) return;
+            current_url = location.href;
+            send_content_scripts_info();
+        } ).observe( target, { childList : true, subtree : true } );
+    }
+    
     function init( callback, specified_params ) {
-        // https://developer.chrome.com/extensions/runtime#method-sendMessage
         chrome.runtime.sendMessage( {
             type : message_type
         ,   names : option_names
-        ,   namespace :  ( namespace ) ? namespace : ''
+        ,   namespace : ( namespace ) ? namespace : ''
         }, function ( response ) {
+            if ( chrome.runtime.lastError ) {
+                callback( analyze_response( {} ) );
+                return;
+            }
             var options = analyze_response( response );
             callback( options );
         } );
         
         global_params = Object.assign( global_params, specified_params || {} );
         
-        new MutationObserver( ( records ) => {
-            if ( current_url == location.href ) return;
-            current_url = location.href;
-            send_content_scripts_info();
-        } ).observe( document.body, { childList : true, subtree : true } );
+        observe_url_changes();
     }
     
     return init;
@@ -135,6 +159,7 @@ function async_get_values( name_list ) {
         }
         
         chrome.storage.local.get( name_list, function ( name_value_map ) {
+            name_value_map = name_value_map || {};
             name_list.forEach( function ( name ) {
                 if ( name_value_map[ name ] === undefined ) {
                     name_value_map[ name ] = null;
@@ -176,7 +201,9 @@ var extension_functions = ( () => {
                     'TAB_SORTING',
                 ],
             }, ( response ) => {
-                // ※オプションは非同期取得となるが、ユーザーがアクションを起こすまでに余裕があるので気にしない
+                if ( chrome.runtime.lastError || ! response ) {
+                    return;
+                }
                 var tab_sorting_option_value = get_bool( response[ 'TAB_SORTING' ] );
                 
                 if ( tab_sorting_option_value !== null ) {
@@ -217,7 +244,9 @@ var extension_functions = ( () => {
                 total : total,
                 sort_index : sort_index,
             }, ( response ) => {
-                //console.log( 'request_tab_sorting() response:', response );
+                if ( chrome.runtime.lastError ) {
+                    return;
+                }
             } );
             
             try {
@@ -245,7 +274,7 @@ if ( ( typeof content != 'undefined' ) && ( typeof content.XMLHttpRequest == 'fu
 }
 
 chrome.runtime.onMessage.addListener( function ( message, sender, sendResponse ) {
-    switch ( message.type )  {
+    switch ( message.type ) {
         case 'RELOAD_REQUEST' : {
             sendResponse( {
                 result : 'OK'
@@ -287,8 +316,7 @@ chrome.runtime.onMessage.addListener( function ( message, sender, sendResponse )
                         var is_profile_timeline = judge_profile_timeline(),
                             is_search_timeline = judge_search_timeline(),
                             is_notifications_timeline = judge_notifications_timeline(),
-                            is_bookmarks_timeline = judge_bookmarks_timeline(),
-                            timeline_type;
+                            is_bookmarks_timeline = judge_bookmarks_timeline();
                         
                         if ( is_profile_timeline || is_search_timeline || is_notifications_timeline || is_bookmarks_timeline ) {
                             download_media_timeline( {
